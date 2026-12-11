@@ -1,0 +1,77 @@
+--- a/cmd/net.go
++++ b/cmd/net.go
+@@ -21,6 +21,7 @@
+ 	"errors"
+ 	"net"
+ 	"net/url"
++	"os"
+ 	"runtime"
+ 	"sort"
+ 	"strings"
+@@ -53,6 +54,17 @@
+ 
+ // mustGetLocalIPs returns IPs of local interface
+ func mustGetLocalIPs() (ipList []net.IP) {
++	if runtime.GOOS == "android" {
++		// Android blocks interface enumeration for ordinary app processes.
++		// The APK launcher provides addresses from ConnectivityManager.
++		ipList = []net.IP{net.IPv4(127, 0, 0, 1)}
++		for _, address := range strings.Split(os.Getenv("MINIO_ANDROID_LOCAL_IPS"), ",") {
++			if ip := net.ParseIP(address); ip != nil && !ip.IsLoopback() {
++				ipList = append(ipList, ip)
++			}
++		}
++		return ipList
++	}
+ 	ifs, err := net.Interfaces()
+ 	logger.FatalIf(err, "Unable to get IP addresses of this host")
+ 
+--- a/cmd/xl-storage_noatime_supported.go
++++ b/cmd/xl-storage_noatime_supported.go
+@@ -21,14 +21,25 @@
+ 
+ import (
+ 	"os"
++	"runtime"
+ 	"syscall"
+ )
++
++const noAtimeFlag = 0x40000 // O_NOATIME
+ 
+ var (
+ 	// Disallow updating access times
+ 	// Add non-block to avoid syscall to attempt to set epoll on files.
+-	readMode = os.O_RDONLY | 0x40000 | syscall.O_NONBLOCK // O_NOATIME
++	readMode = os.O_RDONLY | noAtimeFlag | syscall.O_NONBLOCK
+ 
+ 	// Write with data sync only used only for `xl.meta` writes
+ 	writeMode = 0x1000 | syscall.O_NONBLOCK // O_DSYNC
+ )
++
++func init() {
++	// Android can grant access to shared files that are still owned by the
++	// system storage provider. Such files cannot be opened with O_NOATIME.
++	if runtime.GOOS == "android" {
++		readMode &^= noAtimeFlag
++	}
++}
+--- a/internal/ioutil/read_file_noatime_notsupported.go
++++ b/internal/ioutil/read_file_noatime_notsupported.go
+@@ -1,5 +1,5 @@
+-//go:build windows || darwin || freebsd
+-// +build windows darwin freebsd
++//go:build windows || darwin || freebsd || android
++// +build windows darwin freebsd android
+ 
+ // Copyright (c) 2015-2021 MinIO, Inc.
+ //
+--- a/internal/ioutil/read_file_noatime_supported.go
++++ b/internal/ioutil/read_file_noatime_supported.go
+@@ -1,5 +1,5 @@
+-//go:build !windows && !darwin && !freebsd
+-// +build !windows,!darwin,!freebsd
++//go:build !windows && !darwin && !freebsd && !android
++// +build !windows,!darwin,!freebsd,!android
+ 
+ // Copyright (c) 2015-2021 MinIO, Inc.
+ //

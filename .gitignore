@@ -1,0 +1,8 @@
+/.DS_Store
+/minio-android-arm64
+*.apk
+*.idsig
+*.p12
+*.jks
+*.keystore
+*.pass
